@@ -1,0 +1,176 @@
+# Kenal eKYC iOS SDK
+
+Identity verification for iOS apps: ID document capture with on-device detection, AWS Face Liveness, and the verification result from the Kenal eKYC service.
+
+This package is a prebuilt binary of the SDK, under the MIT licence. Downloads are on the [Releases](https://github.com/unbraided-ai/kenal-ekyc-ios/releases) page. More about Kenal eKYC: [kenal.io](https://kenal.io).
+
+The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`). This README is for version 1.0.0.
+
+## Requirements
+
+- iOS 15.1 or later.
+- Xcode 26.2 or later.
+- Swift Package Manager. There is no CocoaPods build.
+- A real iPhone for the camera and the face check. Simulator builds compile, but the flow cannot run there.
+
+## Install in Xcode
+
+1. File > Add Package Dependencies.
+2. Enter `https://github.com/unbraided-ai/kenal-ekyc-ios`.
+3. Dependency rule: "Up to Next Major Version" from `1.0.0`.
+4. Add the product `KenalEkyc` to your app target.
+
+Passport workflows also need the product `KenalEkycPassport` from the same package. Add it to your app target only if you use passport workflows. It holds the passport MRZ models and adds about 70 MB to your app.
+
+Xcode downloads the passport zip (about 131 MB) once when it resolves the package, even when your app does not add `KenalEkycPassport`. Swift Package Manager does this for every binary in a package. Apps without the product stay small: only the products you add go into your app.
+
+The first build asks you to trust and enable a build plugin from `aws-sdk-swift`, which Amplify uses. For command-line and CI builds, pass `-skipPackagePluginValidation` to `xcodebuild`.
+
+## Install from Package.swift
+
+For a Swift package that depends on the SDK, for example a wrapper package for a cross-platform framework:
+
+```swift
+.package(url: "https://github.com/unbraided-ai/kenal-ekyc-ios", .upToNextMajor(from: "1.0.0"))
+// target dependency:
+.product(name: "KenalEkyc", package: "kenal-ekyc-ios")
+```
+
+## Pinned dependencies
+
+The SDK binary is compiled against these exact versions. Swift Package Manager adds them to your app:
+
+| Package | Version |
+|---|---|
+| `https://github.com/unbraided-ai/onnxruntime-swift-package-manager` | 1.24.2 |
+| `https://github.com/aws-amplify/amplify-swift` | 2.64.0 |
+| `https://github.com/aws-amplify/amplify-ui-swift-liveness` | 1.5.2 |
+
+If your app also uses any of these packages, it must use these versions. Amplify 2.64.0 also needs `swift-log` below 1.17.0. The face check signs in to AWS with its own login, never with your app's Amplify Auth session.
+
+`unbraided-ai/onnxruntime-swift-package-manager` is our copy of Microsoft's ONNX Runtime package 1.24.2. Microsoft's repository went offline in November 2026. The copy is unchanged except for where it downloads its two binary files, and those files match the checksums in Microsoft's 1.24.2 release. If your app also uses ONNX Runtime through Swift Package Manager, use this package.
+
+## App setup
+
+### Info.plist
+
+Add both keys:
+
+- `NSCameraUsageDescription`, for example "Camera access is needed to scan your ID card and check your face."
+- `NSSpeechRecognitionUsageDescription`. Amplify Face Liveness links Apple's Speech framework, and App Store Connect rejects uploads without this key (ITMS-90683). The SDK never uses speech recognition, so the text can say so.
+
+### Portrait lock
+
+The SDK keeps its screens in portrait. Add this to your app delegate:
+
+```swift
+import KenalEkyc
+import UIKit
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        KenalOrientationLock.supportedOrientations(for: window)
+    }
+}
+```
+
+In a SwiftUI app, attach it with `@UIApplicationDelegateAdaptor(AppDelegate.self)`. Without the hook the flow still works, but it can rotate.
+
+### ONNX Runtime build phase
+
+ONNX Runtime's embedded framework has no `MinimumOSVersion`, so App Store uploads fail with ITMS-90360 (microsoft/onnxruntime#27396). Add this Run Script phase as the last build phase of your app target. Set the phase's Shell to `/bin/bash`, and set "User Script Sandboxing" to No for that target:
+
+```bash
+# Adds MinimumOSVersion to ONNX Runtime's embedded framework (App Store check ITMS-90360,
+# microsoft/onnxruntime#27396). Run after the frameworks are embedded.
+set -euo pipefail
+FW="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
+for name in onnxruntime onnxruntime_extensions; do
+  plist="${FW}/${name}.framework/Info.plist"
+  [ -f "$plist" ] || continue
+  /usr/libexec/PlistBuddy -c "Delete :MinimumOSVersion" "$plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :MinimumOSVersion string ${IPHONEOS_DEPLOYMENT_TARGET}" "$plist"
+  if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+    /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY}" --preserve-metadata=identifier "${FW}/${name}.framework"
+  fi
+done
+```
+
+## Quick start
+
+Call `KenalEkyc.start` from the main thread:
+
+```swift
+import KenalEkyc
+
+@MainActor
+func startVerification(apiKey: String) {
+    let config = KenalEkycConfig(
+        apiKey: apiKey,
+        refId: "your-reference-id",
+        name: "Name as on the ID",
+        idNumber: "ID number",
+        environment: .sandbox
+    )
+    KenalEkyc.start(
+        config: config,
+        onCompleted: { result in print("Completed", result.validationId, result.status) },
+        onCancelled: { print("Cancelled") },
+        onError: { error in print("Error", error.code, error.message) },
+        onExpired: { print("Session expired") }
+    )
+}
+```
+
+- The SDK presents its own full-screen flow. It shows no result screens: when the flow ends, it closes and your app shows the result from the callback.
+- `onAttemptFailed` is optional. It fires after each failed try that the user can retry in the same session.
+- If your app is killed during a flow, no callback fires. Save each `validationId` you get: from the result in `onCompleted`, or from the `KenalEkycRejection` in `onAttemptFailed`. Look up a saved one with `KenalEkyc.getStatus(validationId:apiKey:environment:)`. Before the first try ends, the app has no `validationId`.
+- When the connection is poor, the SDK shows a short notice at the top of the screen that shrinks to a small icon. Turn it off with `showConnectionNotice: false` in `KenalEkycConfig`; the SDK still checks the connection.
+- If the face check cannot start (for example on a network that blocks AWS), the SDK keeps its face check screen open with a message and a Retry button, and no callback fires. Closing that screen ends with `onCancelled`.
+- `name` and `idNumber` can be empty strings (`""`) when the workflow's MyKad, MyPR or MyTentera step has Autofill From OCR on. The server then reads them from the front of the card and uses those values instead.
+- Use `.sandbox` while you integrate and `.production` for live use.
+- Never put API keys in source control.
+
+## Phone clock and SDK_DEVICE_TIME_WRONG
+
+The SDK compares the phone's clock with the server's clock on each answer from the server. If they differ by more than 1 minute (the phone is ahead or behind):
+
+- Right after start, the SDK closes before the camera opens. The flow ends.
+- If the gap shows up later (for example the user changed the clock), the flow ends at the next step.
+- Once the SDK has closed, `onError` fires with `SDK_DEVICE_TIME_WRONG` and `isRetryable: false`. `onExpired` does not fire. The SDK shows no screen for this: show your own, and ask the user to turn on automatic date and time, then start a new flow. For example, title "Check your phone's date and time" and the message `The date and time on your phone do not match the current time. Turn on automatic date and time in your phone settings, then start again.` (the default `deviceTimeMessage` text, which is `error.message`; replace it through `texts`).
+
+A phone within 1 minute of the server runs as before, and session expiry is unchanged. The gap is measured with the network time allowed for, so a slow connection never makes a correct clock look wrong.
+
+## Passport and SDK_PASSPORT_MODULE_MISSING
+
+Passport workflows need the `KenalEkycPassport` product. Without it:
+
+- A passport step ends in `onError` with the code `SDK_PASSPORT_MODULE_MISSING`, before the camera opens.
+- An auto-detect step ends with the same error once the captured document is classified as a passport.
+
+Other document types work without it.
+
+## Privacy
+
+The SDK sends to the Kenal eKYC service:
+
+- photos of the ID document;
+- for passports, the MRZ text and an image of the MRZ;
+- the name, ID number and other details you pass in `KenalEkycConfig`, including `refId`.
+
+The face check runs through AWS Face Liveness, which sends face video from the camera to AWS.
+
+Diagnostics are on by default: the SDK reports the step timeline, network health and errors for the session, with names, ID numbers, images and tokens removed on the device. They also include the device model, iOS version, screen size and your app version, the connection type (Wi-Fi, mobile data, wired, other or none), the size of each upload and the bytes sent, and when the connection notice showed. When the SDK stops a flow because the phone's clock is wrong, they also include how far off the clock was (one number, in milliseconds). Turn them off with `enableDiagnostics: false`.
+
+`KenalEkyc.framework` includes a privacy manifest (`PrivacyInfo.xcprivacy`). It also covers the face video that Face Liveness sends to AWS: Amplify's own manifest declares no collected data.
+
+## Signature
+
+The XCFrameworks are signed by Unbraided AI Sdn Bhd. Xcode shows the signer when you select the XCFramework in the project navigator. If a later version is unsigned or signed by another team, Xcode stops the build. Do not use that version: email support@kenal.io.
+
+## More
+
+- Changes in each version: [CHANGELOG.md](CHANGELOG.md).
+- Support: email support@kenal.io. Include the SDK version and, for an error, its `traceId`.
+- Licence: MIT, see [LICENSE](LICENSE).
