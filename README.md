@@ -4,7 +4,7 @@ Identity verification for iOS apps: ID document capture with on-device detection
 
 This package is a prebuilt binary of the SDK, under the MIT licence. Downloads are on the [Releases](https://github.com/unbraided-ai/kenal-ekyc-ios/releases) page. More about Kenal eKYC: [kenal.io](https://kenal.io).
 
-The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`). This README is for version 1.0.0.
+The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`). This README is for version 1.1.0.
 
 ## Requirements
 
@@ -12,17 +12,20 @@ The iOS SDK has its own version numbers, separate from the Android SDK (`io.kena
 - Xcode 26.2 or later.
 - Swift Package Manager. There is no CocoaPods build.
 - A real iPhone for the camera and the face check. Simulator builds compile, but the flow cannot run there.
+- For passport chip reading: an iPhone 7 or later, and the NFC Tag Reading capability on your App ID (see [Passport chip (NFC)](#passport-chip-nfc)).
 
 ## Install in Xcode
 
 1. File > Add Package Dependencies.
 2. Enter `https://github.com/unbraided-ai/kenal-ekyc-ios`.
-3. Dependency rule: "Up to Next Major Version" from `1.0.0`.
+3. Dependency rule: "Up to Next Major Version" from `1.1.0`.
 4. Add the product `KenalEkyc` to your app target.
 
 Passport workflows also need the product `KenalEkycPassport` from the same package. Add it to your app target only if you use passport workflows. It holds the passport MRZ models and adds about 70 MB to your app.
 
 Xcode downloads the passport zip (about 131 MB) once when it resolves the package, even when your app does not add `KenalEkycPassport`. Swift Package Manager does this for every binary in a package. Apps without the product stay small: only the products you add go into your app.
+
+Passport workflows that read the passport chip (NFC) also need the product `KenalEkycNfc`, with `KenalEkycPassport`. Add it only if your workflows turn on chip verification, and set up your app as in [Passport chip (NFC)](#passport-chip-nfc). It adds about 6.4 MB to your app (NFCPassportReader and OpenSSL). Apps without it get no NFCPassportReader, no OpenSSL and no CoreNFC. `KenalEkycNfc` brings `KenalEkyc` with it, so an app that adds `KenalEkycNfc` does not need to add `KenalEkyc` as well.
 
 The first build asks you to trust and enable a build plugin from `aws-sdk-swift`, which Amplify uses. For command-line and CI builds, pass `-skipPackagePluginValidation` to `xcodebuild`.
 
@@ -31,7 +34,7 @@ The first build asks you to trust and enable a build plugin from `aws-sdk-swift`
 For a Swift package that depends on the SDK, for example a wrapper package for a cross-platform framework:
 
 ```swift
-.package(url: "https://github.com/unbraided-ai/kenal-ekyc-ios", .upToNextMajor(from: "1.0.0"))
+.package(url: "https://github.com/unbraided-ai/kenal-ekyc-ios", .upToNextMajor(from: "1.1.0"))
 // target dependency:
 .product(name: "KenalEkyc", package: "kenal-ekyc-ios")
 ```
@@ -45,6 +48,9 @@ The SDK binary is compiled against these exact versions. Swift Package Manager a
 | `https://github.com/unbraided-ai/onnxruntime-swift-package-manager` | 1.24.2 |
 | `https://github.com/aws-amplify/amplify-swift` | 2.64.0 |
 | `https://github.com/aws-amplify/amplify-ui-swift-liveness` | 1.5.2 |
+| `https://github.com/AndyQ/NFCPassportReader` | 3.0.1 (only with `KenalEkycNfc`) |
+
+NFCPassportReader (MIT) brings `https://github.com/krzyzanowskim/OpenSSL-Package` at any 3.6.x version. OpenSSL comes as a signed binary framework with its own privacy manifest. Only apps that add `KenalEkycNfc` get either.
 
 If your app also uses any of these packages, it must use these versions. Amplify 2.64.0 also needs `swift-log` below 1.17.0. The face check signs in to AWS with its own login, never with your app's Amplify Auth session.
 
@@ -151,19 +157,64 @@ Passport workflows need the `KenalEkycPassport` product. Without it:
 
 Other document types work without it.
 
+## Passport chip (NFC)
+
+Some passport workflows also read the passport's chip. Each workflow's NFC mode (Off, Optional or Required) is set on the server; the SDK never reads a chip on its own. After the passport photo passes, the SDK asks the user to hold the iPhone on the passport, and Apple's NFC sheet shows while the chip is read. There is nothing to call in your code.
+
+### Setup
+
+1. Add the products `KenalEkycNfc` and `KenalEkycPassport` to your app target. `KenalEkycNfc` brings `KenalEkyc` with it.
+2. In your Apple Developer account, turn on the NFC Tag Reading capability for your app's App ID. It needs an explicit App ID (not a wildcard) and a paid Apple Developer Program membership.
+3. In Xcode, Signing & Capabilities, add Near Field Communication Tag Reading. Your entitlements file then has:
+
+   ```xml
+   <key>com.apple.developer.nfc.readersession.formats</key>
+   <array>
+       <string>TAG</string>
+   </array>
+   ```
+
+   Keep only `TAG`; if Xcode adds other values, remove them.
+4. Add both keys to your `Info.plist`:
+
+   ```xml
+   <key>NFCReaderUsageDescription</key>
+   <string>NFC is used to read the chip in your passport.</string>
+   <key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
+   <array>
+       <string>A0000002471001</string>
+       <string>A0000002472001</string>
+       <string>00000000000000</string>
+   </array>
+   ```
+
+   The list must include `A0000002471001`, the passport chip's application.
+
+Chip reading needs an iPhone 7 or later; iPads and older iPhones cannot read passport chips. If either `Info.plist` key is missing, the SDK treats the iPhone as one that cannot read chips and writes the reason to its log. Without the NFC Tag Reading entitlement, iOS reports that the phone cannot read chips, and the SDK treats it like a phone without NFC: an Optional step skips the chip check, and a Required step shows the cannot-read screen and ends with `SDK_NFC_UNAVAILABLE`. The SDK then logs a warning that names the missing entitlement as a possible cause. The App ID capability is needed to sign the app at all. If chips are never read, check the entitlement first.
+
+### Optional and Required
+
+- Optional: the user can skip the chip step. On a phone or in an app that cannot read chips, an Optional step skips the chip step silently.
+- Required: the chip must be read. Otherwise `onError` fires with one of these codes, with `rejection` set and `isRetryable: false`: `SDK_NFC_READ_FAILED` (the chip could not be read and the user gave up), `SDK_NFC_UNAVAILABLE` (the device cannot read passport chips), `SDK_NFC_MODULE_MISSING` (your app does not include `KenalEkycNfc`).
+- On a device that cannot read chips, or in an app without `KenalEkycNfc`, a Required step shows "This Phone Cannot Read Your Passport Chip" with a Close button instead of going on with the passport. On a passport step this comes before the camera opens. Close ends with `SDK_NFC_UNAVAILABLE` or `SDK_NFC_MODULE_MISSING`.
+- Turn Required on only when every user's iPhone can read chips and your app includes `KenalEkycNfc`. SDK 1.0.0 cannot pass a passport step set to Required: it ends with `SERVER_MAX_RETRY_EXCEEDED`.
+
+When the chip does not accept the details read from the photo page, for example because the user holds a different passport, the SDK says so and asks for the same passport. The chip prompt has a Cancel button, which ends the flow with `onCancelled`. The texts of the chip screens and of Apple's NFC sheet are `nfc` keys in `KenalEkycTextKeys`; replace them through `texts`. iOS has no NFC switch, so `nfcEnableSettingsButton` is not used.
+
 ## Privacy
 
 The SDK sends to the Kenal eKYC service:
 
 - photos of the ID document;
 - for passports, the MRZ text and an image of the MRZ;
+- when a workflow reads the passport chip (`KenalEkycNfc`), the chip's files as read: the holder's details stored in the chip (such as name, document number, nationality and birth date, and any other details the chip holds), the face image, and the chip's signature data;
 - the name, ID number and other details you pass in `KenalEkycConfig`, including `refId`.
 
 The face check runs through AWS Face Liveness, which sends face video from the camera to AWS.
 
 Diagnostics are on by default: the SDK reports the step timeline, network health and errors for the session, with names, ID numbers, images and tokens removed on the device. They also include the device model, iOS version, screen size and your app version, the connection type (Wi-Fi, mobile data, wired, other or none), the size of each upload and the bytes sent, and when the connection notice showed. When the SDK stops a flow because the phone's clock is wrong, they also include how far off the clock was (one number, in milliseconds). Turn them off with `enableDiagnostics: false`.
 
-`KenalEkyc.framework` includes a privacy manifest (`PrivacyInfo.xcprivacy`). It also covers the face video that Face Liveness sends to AWS: Amplify's own manifest declares no collected data.
+`KenalEkyc.framework` includes a privacy manifest (`PrivacyInfo.xcprivacy`). It covers the passport chip's details, which can include an address and a phone number. It also covers the face video that Face Liveness sends to AWS: Amplify's own manifest declares no collected data.
 
 ## Signature
 

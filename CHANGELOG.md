@@ -1,13 +1,37 @@
 # Changelog
 
-All notable changes to the Kenal eKYC iOS SDK are documented here. It covers both products of the Swift package: `KenalEkyc` and `KenalEkycPassport`.
+All notable changes to the Kenal eKYC iOS SDK are documented here. It covers all three products of the Swift package: `KenalEkyc`, `KenalEkycPassport` and `KenalEkycNfc`.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`).
 
 ---
 
-## [Unreleased]
+## [1.1.0] - 2026-12-14
+
+### Added
+
+- Passport chip (NFC) reading, in the new optional product `KenalEkycNfc` of the same package. Add it only if your passport workflows turn on chip verification; it works with `KenalEkycPassport`, and it brings `KenalEkyc` with it. Each workflow's NFC mode (Off, Optional or Required) is set on the server; the SDK never reads a chip on its own. After the passport photo passes, the SDK asks the user to hold the iPhone on the passport and reads the chip while Apple's NFC sheet shows. There is nothing to call in your code. Your app needs the NFC Tag Reading capability on its App ID, the entitlement `com.apple.developer.nfc.readersession.formats` with `TAG`, and two `Info.plist` keys: `NFCReaderUsageDescription`, and `com.apple.developer.nfc.readersession.iso7816.select-identifiers` with `A0000002471001`. Setup: see the README, "Passport chip (NFC)". Chip reading needs an iPhone 7 or later. The product depends on NFCPassportReader 3.0.1 (MIT), which brings OpenSSL (OpenSSL-Package 3.6.x, a signed dynamic framework with its own privacy manifest). The product adds about 6.4 MB to your app, most of it OpenSSL. Apps that do not add `KenalEkycNfc` get neither, and no CoreNFC.
+  - Optional mode: the user can skip the chip step.
+  - Required mode: new `onError` codes, each with `rejection` set and `isRetryable: false`. `SDK_NFC_READ_FAILED`: the chip could not be read and the user gave up. `SDK_NFC_UNAVAILABLE`: the device cannot read passport chips (an iPad, an iPhone before the iPhone 7, an app whose `Info.plist` lacks one of the two NFC keys, or an app without the NFC Tag Reading entitlement). `SDK_NFC_MODULE_MISSING`: your app does not include `KenalEkycNfc`.
+  - Required mode on a device that cannot read chips, or in an app without the product: the SDK shows "This Phone Cannot Read Your Passport Chip" with a Close button instead of going on with the passport. Close ends with `SDK_NFC_UNAVAILABLE` or `SDK_NFC_MODULE_MISSING`.
+  - When the chip does not accept the details read from the photo page, for example because the user holds a different passport, the SDK says so and asks for the same passport, instead of the general "Chip Not Read" message.
+  - The chip prompt has a Cancel button, which ends the flow with `onCancelled`. Cancel on Apple's NFC sheet counts as a try and returns to the prompt.
+  - Turn Required on only when every user's iPhone can read chips and your app includes `KenalEkycNfc`. Older SDK versions cannot pass a passport step set to Required: they end with `SERVER_MAX_RETRY_EXCEEDED`.
+  - Differences from Android: iOS has no NFC switch, so there is no "Turn On NFC" screen. Without the NFC Tag Reading entitlement, iOS reports that the phone cannot read chips, so the SDK treats it like a phone without NFC: an Optional step skips the chip check, and a Required step shows the cannot-read screen and ends with `SDK_NFC_UNAVAILABLE`. The SDK log names the missing entitlement as a possible cause. If chips are never read, check the entitlement. Without the App ID capability, the app cannot be signed. The SDK reads the chip with NFCPassportReader, which checks the chip's files on the phone, so a chip with an unusual face image format can fail to read on iOS where Android reads it.
+- Text keys for the chip screens and Apple's NFC sheet (defaults in `KenalEkycTextKeys`): `nfcPromptTitle`, `nfcPromptBody`, `nfcStartButton`, `nfcSkipButton`, `nfcReadingTitle`, `nfcReadingHold`, `nfcFailedTitle`, `nfcFailedBody`, `nfcAccessDeniedTitle`, `nfcAccessDeniedBody`, `nfcRetryButton`, `nfcGiveUpButton`, `nfcSkipInProgress`, `nfcSuccessTitle`, `nfcUnavailableTitle`, `nfcUnavailableBody`, `nfcUnavailableInProgress`, `nfcUnavailableCloseButton`. `nfcEnableSettingsButton` also exists, for Android, and is not used on iOS. The SDK has English text only: pass your own translations through `texts`.
+- On-screen text you can replace through `texts`: `photoNoDocumentHint` (default "Could not detect your {{documentName}} in the photo. Please recapture."), `photoCaptureFailedHint` (default "We couldn't take the photo. Please try again.") and `photoProcessingErrorHint` (default "Something went wrong while processing your photo. Please try again.", for a photo the SDK could not process). The SDK has English text only: pass your own translations through `texts`.
+- On-screen text you can replace through `texts`: `processingPhoto` (default "Processing your photo..."), shown on a processing screen when the SDK is still checking a document photo after "Captured!".
+
+### Fixed
+
+- A passport step in an app without `KenalEkycPassport` now ends with `SDK_PASSPORT_MODULE_MISSING` before the camera and before the camera permission prompt. Before, the camera started first, and when camera permission was refused, the flow ended with `SDK_CAMERA_PERMISSION_DENIED`.
+- The document guide box now has the document's shape on every phone: a passport page for passports, an ID card for MyKad, MyPR and MyTentera. Before, the box shape changed with the screen size, so on some iPhones it did not match the document. Auto-capture now checks the document against the box as drawn, with the same small margin on every side; before, on tall phones, a document could sit well above or below the box and still be captured. On a short or wide screen the box is sized to fit the screen height.
+- Document photos are no longer blurry on phones whose camera only focuses after a tap. The camera now focuses on the document in the guide box when it finds it, again when it moves closer or farther, and before the photo when focus has not settled. Users can also tap the preview to focus; a ring shows where.
+- A document photo in which the SDK cannot find the document, for example because the card moved as the photo was taken, is no longer uploaded. The SDK deletes it and asks for the same side again (`photoNoDocumentHint`). Before, the whole photo was uploaded and the server rejected that side, which used one of the step's tries. Only a photo the SDK keeps is uploaded.
+- When the camera fails to take the photo, for example because the user switched apps at that moment, the SDK now stays on the same side and asks again (`photoCaptureFailedHint`). Before, it moved on without that side's photo, and the verifying screen waited about 2.5 minutes, then ended with `SERVER_UNKNOWN`. After 3 failed photos in a row on one side, the SDK closes and `onError` fires with `SDK_CAPTURE_FAILED` (`isRetryable: true`).
+- After the document photo is taken, the screen no longer says "Hold still..." while the SDK checks the photo. The flash and "Captured!" now come as soon as the photo is taken, and the check runs behind them. If the check takes longer, a "Processing your photo..." screen with a spinner follows, then the SDK moves on. If the check rejects the photo, the camera asks for it again as before; such a photo is never uploaded.
+- Internal fixes to the step flow and to photo clean-up, with no change to the API.
 
 ## [1.0.0] - 2026-12-04
 
