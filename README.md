@@ -4,7 +4,7 @@ Identity verification for iOS apps: ID document capture with on-device detection
 
 This package is a prebuilt binary of the SDK, under the MIT licence. Downloads are on the [Releases](https://github.com/unbraided-ai/kenal-ekyc-ios/releases) page. More about Kenal eKYC: [kenal.io](https://kenal.io).
 
-The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`). This README is for version 1.1.0.
+The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`). This README is for version 1.1.1.
 
 ## Requirements
 
@@ -18,7 +18,7 @@ The iOS SDK has its own version numbers, separate from the Android SDK (`io.kena
 
 1. File > Add Package Dependencies.
 2. Enter `https://github.com/unbraided-ai/kenal-ekyc-ios`.
-3. Dependency rule: "Up to Next Major Version" from `1.1.0`.
+3. Dependency rule: "Up to Next Major Version" from `1.1.1`.
 4. Add the product `KenalEkyc` to your app target.
 
 Passport workflows also need the product `KenalEkycPassport` from the same package. Add it to your app target only if you use passport workflows. It holds the passport MRZ models and adds about 70 MB to your app.
@@ -34,7 +34,7 @@ The first build asks you to trust and enable a build plugin from `aws-sdk-swift`
 For a Swift package that depends on the SDK, for example a wrapper package for a cross-platform framework:
 
 ```swift
-.package(url: "https://github.com/unbraided-ai/kenal-ekyc-ios", .upToNextMajor(from: "1.1.0"))
+.package(url: "https://github.com/unbraided-ai/kenal-ekyc-ios", .upToNextMajor(from: "1.1.1"))
 // target dependency:
 .product(name: "KenalEkyc", package: "kenal-ekyc-ios")
 ```
@@ -212,7 +212,7 @@ The SDK sends to the Kenal eKYC service:
 
 The face check runs through AWS Face Liveness, which sends face video from the camera to AWS.
 
-Diagnostics are on by default: the SDK reports the step timeline, network health and errors for the session, with names, ID numbers, images and tokens removed on the device. They also include the device model, iOS version, screen size and your app version, the connection type (Wi-Fi, mobile data, wired, other or none), the size of each upload and the bytes sent, and when the connection notice showed. When the SDK stops a flow because the phone's clock is wrong, they also include how far off the clock was (one number, in milliseconds). Turn them off with `enableDiagnostics: false`.
+Diagnostics are on by default: the SDK reports the step timeline, network health and errors for the session, with names, ID numbers, images and tokens removed on the device. They also include the device model, iOS version, screen size and your app version, the connection type (Wi-Fi, mobile data, wired, other or none), the size of each upload and the bytes sent, and when the connection notice showed. When the SDK stops a flow because the phone's clock is wrong, they also include how far off the clock was (one number, in milliseconds). For each passport photo, they include which read produced the MRZ lines, and on a failed read the number of lines and their lengths (never the text). Turn them off with `enableDiagnostics: false`.
 
 `KenalEkyc.framework` includes a privacy manifest (`PrivacyInfo.xcprivacy`). It covers the passport chip's details, which can include an address and a phone number. It also covers the face video that Face Liveness sends to AWS: Amplify's own manifest declares no collected data.
 

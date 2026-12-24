@@ -7,6 +7,14 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). T
 
 ---
 
+## [1.1.1] - 2026-12-24
+
+### Fixed
+
+- Passports with a barcode printed just above the two code lines at the bottom of the photo page could not be read on the phone and always ended on the error screen after three photos. They are now read.
+- Closing the SDK while a photo was still being checked could end the next verification with an error.
+- On some newer iPhones, iOS could close the app for using too much memory after several document photos in one app run. The SDK now frees the memory its photo checks and live detection use when each check ends and when the camera screen closes.
+
 ## [1.1.0] - 2026-12-14
 
 ### Added

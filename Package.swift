@@ -1,8 +1,8 @@
 // swift-tools-version: 5.9
-// Kenal eKYC iOS SDK 1.1.0, binary distribution. Generated at release; do not edit by hand.
+// Kenal eKYC iOS SDK 1.1.1, binary distribution. Generated at release; do not edit by hand.
 import PackageDescription
 
-let releaseAssets = "https://github.com/unbraided-ai/kenal-ekyc-ios/releases/download/1.1.0"
+let releaseAssets = "https://github.com/unbraided-ai/kenal-ekyc-ios/releases/download/1.1.1"
 
 let package = Package(
     name: "KenalEkyc",
@@ -24,17 +24,17 @@ let package = Package(
         .binaryTarget(
             name: "KenalEkyc",
             url: "\(releaseAssets)/KenalEkyc.xcframework.zip",
-            checksum: "8e43768863ee55c6ced9c7c39415227fa7c026e77a24efa85209aee4e8259d20"
+            checksum: "3c502694fc3de30572c4c62d58968b7a5c8a691783fb3355b17ef987369145ff"
         ),
         .binaryTarget(
             name: "KenalEkycPassportModels",
             url: "\(releaseAssets)/KenalEkycPassportModels.xcframework.zip",
-            checksum: "9aefb256490b1af58a079b241a7762b76f8b72ecfaf0fa0f19ed557e8e451790"
+            checksum: "f0d996b934fc8147bd8915123974dc4540800296fbc6450d349b7b3cb0a12846"
         ),
         .binaryTarget(
             name: "KenalEkycNfc",
             url: "\(releaseAssets)/KenalEkycNfc.xcframework.zip",
-            checksum: "787ac6756f6873d0ffc15c4813167e7ec067c65f212591a8db43740c37948dc9"
+            checksum: "119f6c7bb429c7ea08074f824c02acd362a1b83a35939d406c9f8c805145b729"
         ),
         // Links the binary's dependencies into the app. No SDK code.
         .target(
