@@ -7,6 +7,25 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). T
 
 ---
 
+## [1.2.0] - 2026-12-28
+
+### Added
+
+- Manual capture. While the document camera looks for the document it shows a "Capture manually" button. A tap switches to a shutter button, and the user takes the photo. There is no review screen: the photo gets the same checks as an automatic one, and a photo without the document, or one that is too small or the wrong shape, asks for a new photo with a message. On a two-sided card the back side opens on the shutter too, and later tries in the same session start on the shutter. With `enableDocumentLiveness: true` the camera stays on automatic capture.
+  - `KenalEkycConfig.captureMode` (new enum `KenalEkycCaptureMode`, default `.auto`): `.manual` opens the camera on the shutter.
+  - `KenalEkycConfig.manualSwitchButton` (default `true`): `false` hides the button.
+- Automatic switch to manual capture, off by default: `KenalEkycConfig.enableManualCapture: true`. When the camera keeps seeing the document without locking on, or after a set time on one side, it offers "Switch to manual capture" (or, while the button shows, highlights it with a message). When alignment keeps failing, or photos in a row have no usable document, it switches by itself. `fallbackAssist` (`.relaxed`, `.balanced` default, `.strict`) sets how soon; `fallbackTriggers` (new struct `KenalEkycFallbackTriggers`) overrides single values, and `afterSeconds: 0` turns the timed offer off. `fallbackAssist` and `fallbackTriggers` are used only with `enableManualCapture: true`. `captureAbortsToManual` is accepted but has no effect in this version.
+- Text keys `manualSwitchButtonLabel`, `manualCaptureInstruction`, `manualCaptureInstructionBack`, `manualCaptureButton` (the shutter's VoiceOver label), `photoCropFailedHint`, `manualOfferMessage`, `manualOfferButton` and `manualNudgeMessage`. English only: pass your own translations through `texts`.
+- Diagnostics record which capture steps each side reached, manual capture offers and switches. No images or document data.
+- Session mode: your server starts the session, and the app sends no API key. Your server calls `POST /v1/sdk/ekyc/start` with the API key and the user's details, then gives the app the reply's `validationId` and `token`. The app opens the SDK with `KenalEkycConfig(session: KenalEkycSession(validationId: validationId, token: token))`. The API key then never ships in your app, and you can change it without an app release. New public type `KenalEkycSession` and new config field `KenalEkycConfig.session`. `apiKey`, `refId`, `name` and `idNumber` now default to `""`, so a session-mode config sets none of them. Get a new session from your server for every start; never reuse one. `KenalEkyc.getStatus` still needs the API key: in session mode, look up results from your server. Setup: see the README, "Session mode".
+- Key mode (no `session`) is unchanged: existing code compiles and runs as before.
+- New error code `SDK_INVALID_CONFIG` (`isRetryable: false`): a config with `session` and a non-empty `apiKey`, or with a blank `validationId` or `token`. The flow ends before any network call; the SDK closes with no screen, then `onError` fires.
+
+### Changed
+
+- While the "Capture manually" button shows, or while `enableManualCapture` is on, finding no document in 60 s no longer ends the flow with `SDK_CAPTURE_FAILED`: the user can switch to the shutter or cancel. With `manualSwitchButton: false` and `enableManualCapture: false`, the 60 s limit stays.
+- `KenalEkycConfig.init` has five new parameters with defaults; source compiles unchanged.
+
 ## [1.1.1] - 2026-12-24
 
 ### Fixed

@@ -4,7 +4,7 @@ Identity verification for iOS apps: ID document capture with on-device detection
 
 This package is a prebuilt binary of the SDK, under the MIT licence. Downloads are on the [Releases](https://github.com/unbraided-ai/kenal-ekyc-ios/releases) page. More about Kenal eKYC: [kenal.io](https://kenal.io).
 
-The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`). This README is for version 1.1.1.
+The iOS SDK has its own version numbers, separate from the Android SDK (`io.kenal:ekyc-core`). This README is for version 1.2.0.
 
 ## Requirements
 
@@ -18,7 +18,7 @@ The iOS SDK has its own version numbers, separate from the Android SDK (`io.kena
 
 1. File > Add Package Dependencies.
 2. Enter `https://github.com/unbraided-ai/kenal-ekyc-ios`.
-3. Dependency rule: "Up to Next Major Version" from `1.1.1`.
+3. Dependency rule: "Up to Next Major Version" from `1.2.0`.
 4. Add the product `KenalEkyc` to your app target.
 
 Passport workflows also need the product `KenalEkycPassport` from the same package. Add it to your app target only if you use passport workflows. It holds the passport MRZ models and adds about 70 MB to your app.
@@ -34,7 +34,7 @@ The first build asks you to trust and enable a build plugin from `aws-sdk-swift`
 For a Swift package that depends on the SDK, for example a wrapper package for a cross-platform framework:
 
 ```swift
-.package(url: "https://github.com/unbraided-ai/kenal-ekyc-ios", .upToNextMajor(from: "1.1.1"))
+.package(url: "https://github.com/unbraided-ai/kenal-ekyc-ios", .upToNextMajor(from: "1.2.0"))
 // target dependency:
 .product(name: "KenalEkyc", package: "kenal-ekyc-ios")
 ```
@@ -105,7 +105,47 @@ done
 
 ## Quick start
 
-Call `KenalEkyc.start` from the main thread:
+There are two ways to start a flow:
+
+- **Session mode (recommended).** Your server starts the session with your API key and gives the app only the session. The app holds no API key, so the key never ships in your app, and you can change the key without an app release.
+- **Key mode.** The app passes your API key to the SDK, which starts the session itself.
+
+Call `KenalEkyc.start` from the main thread.
+
+### Session mode
+
+1. Your server calls `POST /v1/sdk/ekyc/start` on the Kenal API (`https://dev.kenal.io/api` for sandbox, `https://api.kenal.io` for production) with the `x-api-key` header and a JSON body with `RefID` and the details your workflow needs (`Name`, `IDNumber`, `DocIssueCountry`, `ArmyNumber`).
+2. Your server sends the reply's `data.validationId` and `data.token` to the app.
+3. The app opens the SDK with them:
+
+```swift
+import KenalEkyc
+
+@MainActor
+func startVerification(validationId: String, token: String) {
+    let config = KenalEkycConfig(
+        session: KenalEkycSession(validationId: validationId, token: token),
+        environment: .sandbox
+    )
+    KenalEkyc.start(
+        config: config,
+        onCompleted: { result in print("Completed", result.validationId, result.status) },
+        onCancelled: { print("Cancelled") },
+        onError: { error in print("Error", error.code, error.message) },
+        onExpired: { print("Session expired") }
+    )
+}
+```
+
+- Get a new session from your server for every start, right before you open the SDK. Never reuse one: after `onCompleted`, `onExpired`, `onCancelled`, `onError` or an app restart, get a new one.
+- In session mode, leave `apiKey`, `refId`, `name` and `idNumber` unset: your server sends the details in its start call. A config with `session` and an `apiKey`, or with a blank `validationId` or `token`, ends with `onError(SDK_INVALID_CONFIG)` before any network call.
+- Set `environment` to the server that started the session (`.sandbox` or `.production`). A production session opened with the default `.sandbox` environment fails on the first call.
+- The token is a credential for this one verification. Send it only to the signed-in user, over HTTPS, and do not log it.
+- Protect your start endpoint with your own user login and a rate limit: anyone who can call it can start sessions that use your credit.
+- The token works for 60 minutes after your server's start call. A token that is too old or damaged ends the flow with `onExpired`. A token for another `validationId` ends it with `onError(SERVER_UNAUTHORIZED)`.
+- `KenalEkyc.getStatus` needs the API key, so in session mode look up results from your server, or use the result callback your server gets.
+
+### Key mode
 
 ```swift
 import KenalEkyc
@@ -129,12 +169,15 @@ func startVerification(apiKey: String) {
 }
 ```
 
+### Both modes
+
 - The SDK presents its own full-screen flow. It shows no result screens: when the flow ends, it closes and your app shows the result from the callback.
 - `onAttemptFailed` is optional. It fires after each failed try that the user can retry in the same session.
-- If your app is killed during a flow, no callback fires. Save each `validationId` you get: from the result in `onCompleted`, or from the `KenalEkycRejection` in `onAttemptFailed`. Look up a saved one with `KenalEkyc.getStatus(validationId:apiKey:environment:)`. Before the first try ends, the app has no `validationId`.
+- If your app is killed during a flow, no callback fires. Save each `validationId` you get: from the result in `onCompleted`, or from the `KenalEkycRejection` in `onAttemptFailed`. Look up a saved one with `KenalEkyc.getStatus(validationId:apiKey:environment:)` in key mode, or from your server in session mode. In key mode, before the first try ends, the app has no `validationId`. In session mode your server has it from its start call.
+- Manual capture: while the camera looks for the document it shows a "Capture manually" button that opens a shutter for the rest of the step. `captureMode: .manual` opens every camera visit on the shutter, `manualSwitchButton: false` hides the button, and `enableManualCapture: true` turns on the automatic switch (the camera offers the shutter, or switches by itself, when it cannot lock on). `fallbackAssist` (`.relaxed`, `.balanced`, `.strict`) sets how soon, and `fallbackTriggers` overrides single values; both are used only with `enableManualCapture: true`. While the button shows, or while `enableManualCapture` is on, finding no document in 60 s does not end the flow; with `manualSwitchButton: false` and `enableManualCapture: false` it ends with `SDK_CAPTURE_FAILED` after 60 s. With `enableDocumentLiveness: true` the camera stays on automatic capture.
 - When the connection is poor, the SDK shows a short notice at the top of the screen that shrinks to a small icon. Turn it off with `showConnectionNotice: false` in `KenalEkycConfig`; the SDK still checks the connection.
 - If the face check cannot start (for example on a network that blocks AWS), the SDK keeps its face check screen open with a message and a Retry button, and no callback fires. Closing that screen ends with `onCancelled`.
-- `name` and `idNumber` can be empty strings (`""`) when the workflow's MyKad, MyPR or MyTentera step has Autofill From OCR on. The server then reads them from the front of the card and uses those values instead.
+- In key mode, `name` and `idNumber` can be empty strings (`""`) when the workflow's MyKad, MyPR or MyTentera step has Autofill From OCR on. The server then reads them from the front of the card and uses those values instead.
 - Use `.sandbox` while you integrate and `.production` for live use.
 - Never put API keys in source control.
 
@@ -208,11 +251,11 @@ The SDK sends to the Kenal eKYC service:
 - photos of the ID document;
 - for passports, the MRZ text and an image of the MRZ;
 - when a workflow reads the passport chip (`KenalEkycNfc`), the chip's files as read: the holder's details stored in the chip (such as name, document number, nationality and birth date, and any other details the chip holds), the face image, and the chip's signature data;
-- the name, ID number and other details you pass in `KenalEkycConfig`, including `refId`.
+- in key mode, your API key and the name, ID number and other details you pass in `KenalEkycConfig`, including `refId`. In session mode the app sends no API key, and no name or ID number: your server sends them in its start call. The app sends only the session token with each request.
 
 The face check runs through AWS Face Liveness, which sends face video from the camera to AWS.
 
-Diagnostics are on by default: the SDK reports the step timeline, network health and errors for the session, with names, ID numbers, images and tokens removed on the device. They also include the device model, iOS version, screen size and your app version, the connection type (Wi-Fi, mobile data, wired, other or none), the size of each upload and the bytes sent, and when the connection notice showed. When the SDK stops a flow because the phone's clock is wrong, they also include how far off the clock was (one number, in milliseconds). For each passport photo, they include which read produced the MRZ lines, and on a failed read the number of lines and their lengths (never the text). Turn them off with `enableDiagnostics: false`.
+Diagnostics are on by default: the SDK reports the step timeline, network health and errors for the session, with names, ID numbers, images and tokens removed on the device. They also include the device model, iOS version, screen size and your app version, the connection type (Wi-Fi, mobile data, wired, other or none), the size of each upload and the bytes sent, and when the connection notice showed. When the SDK stops a flow because the phone's clock is wrong, they also include how far off the clock was (one number, in milliseconds). For each passport photo, they include which read produced the MRZ lines, and on a failed read the number of lines and their lengths (never the text). They also record which capture steps each side reached (document found, guide box locked, photo taken, photo accepted or rejected and why, a manual capture offer, and a switch to manual capture with its reason). Never images or document data. Turn them off with `enableDiagnostics: false`.
 
 `KenalEkyc.framework` includes a privacy manifest (`PrivacyInfo.xcprivacy`). It covers the passport chip's details, which can include an address and a phone number. It also covers the face video that Face Liveness sends to AWS: Amplify's own manifest declares no collected data.
 
